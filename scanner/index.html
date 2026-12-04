@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"><title>Source Security Review</title>
+<style>body{font:16px system-ui;background:#10151d;color:#e7edf7;max-width:850px;margin:32px auto;padding:0 18px}h1{font-size:32px}p{line-height:1.55;color:#b7c6db}textarea{box-sizing:border-box;width:100%;min-height:230px;background:#172332;color:#e7edf7;border:1px solid #50627b;border-radius:8px;padding:12px;font:14px monospace}button,input{font:inherit;margin:8px 8px 8px 0}button{background:#2663b8;color:white;border:0;padding:10px 15px;border-radius:6px;cursor:pointer}button:focus-visible{outline:3px solid white}li{padding:12px;margin:8px 0;background:#1c293b;border-radius:6px}small{color:#b7c6db}</style></head>
+<body><h1>Source Security Review</h1><p>Offline static analysis of authorized HTML and JavaScript. Source is read as text, never executed or uploaded. Heuristic findings are not proof of malware or safety. No account access.</p><label for="file">Choose a local source file (maximum 2 MiB)</label><br><input id="file" type="file" accept=".html,.htm,.js,.txt,.mjs,.cjs"><br><label for="source">Or paste source text</label><textarea id="source" spellcheck="false" maxlength="2097152"></textarea><div><button id="scan">Analyze source</button><button id="clear">Clear</button><button id="save" disabled>Save JSON report</button><button id="self">Run self-tests</button></div><p id="status" role="status">Ready.</p><ul id="findings"></ul><script>
+function scanSource(source) {
+  const rules=[
+    ["High","Automatic navigation",/\b(?:window\.|document\.)?location\s*\.\s*(?:href\s*=|replace\s*\(|assign\s*\()|http-equiv\s*=\s*["']?refresh\b/i],
+    ["Medium","Encoded content",/\batob\s*\(|\b(?:unescape|decodeURIComponent)\s*\(/i],
+    ["High","Dynamic code execution",/\b(?:eval|Function)\s*\(|\b(?:setTimeout|setInterval)\s*\(\s*["']/i],
+    ["Medium","External executable or archive link",/https?:\/\/[^\s"'<>]+(?:\.exe|\.msi|\.apk|\.zip)(?:[?#][^\s"'<>]*)?/i],
+    ["Medium","External script or frame",/<(?:script|iframe)\b[^>]*\bsrc\s*=\s*["']https?:\/\//i],
+    ["Medium","Credential or session handling",/document\s*\.\s*cookie|\b(?:localStorage|sessionStorage)\s*\.\s*(?:getItem|setItem)|<input\b[^>]*\btype\s*=\s*["']?password\b/i],
+    ["Medium","Network request",/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\s*\(|\bWebSocket\s*\(/i],
+    ["Medium","Long encoded string",/["'][A-Za-z0-9+/]{300,}={0,2}["']/]
+  ];
+  return rules.flatMap(([severity,name,pattern])=>{
+    const m=pattern.exec(source);
+    return m?[{severity,name,line:source.slice(0,m.index).split("\n").length}]:[];
+  });
+}
+const el=id=>document.getElementById(id);
+let report=null, generation=0;
+function reset(){report=null;el('save').disabled=true;el('findings').replaceChildren();}
+function status(s){el('status').textContent=s;}
+function add(s){const li=document.createElement('li');li.textContent=s;el('findings').append(li);}
+el('source').addEventListener('input',()=>{generation++;reset();status('Source changed; run analysis.');});
+el('file').addEventListener('change',async()=>{const g=++generation;reset();el('source').value='';const f=el('file').files[0];if(!f)return;if(f.size>2097152){status('File exceeds 2 MiB limit.');return;}try{const s=await f.text();if(g!==generation)return;el('source').value=s;status('Loaded. Run analysis.');}catch{if(g===generation)status('Unable to read file.');}});
+el('scan').onclick=()=>{reset();const s=el('source').value;if(!s.trim()){status('Enter source first.');return;}if(s.length>2097152){status('Source too large.');return;}const findings=scanSource(s);report={generatedAt:new Date().toISOString(),sourceLength:s.length,findings,limitations:'Pattern-based static inspection; may miss threats and produce false positives.'};status(findings.length?findings.length+' rule matches; inspect manually.':'No patterns matched. This does not establish safety.');for(const f of findings)add(f.severity+' | Line '+f.line+' | '+f.name);el('save').disabled=false;};
+el('clear').onclick=()=>{generation++;el('source').value='';el('file').value='';reset();status('Cleared.');};
+el('save').onclick=()=>{if(!report)return;const u=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='security-report.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};
+const cases=[["Plain HTML","\u003ch1>Local report\u003c/h1>",0],["Redirect","window.location.href = 'https://example.invalid';",1],["Encoded/dynamic","atob('YWJj'); eval('x');",2],["Session/network","document.cookie; fetch('/test');",2],["External download","https://example.invalid/test.zip",1],["External script","\u003cscript src='https://example.invalid/test.js'>",1],["Encoded string","'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'",1],["Line number","first\nwindow.location.replace('/test');",1]];
+el('self').onclick=()=>{reset();let passed=0;for(const [name,s,n] of cases){const f=scanSource(s);const ok=f.length===n&&(name!=='Line number'||f[0].line===2);passed+=Number(ok);add((ok?'PASS':'FAIL')+' | '+name);}status(passed+'/'+cases.length+' self-tests passed.');};
+</script></body></html>
